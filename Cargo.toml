@@ -1,0 +1,16 @@
+[package]
+name = "orda"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Query and update a 4D datastore from Rust, over REST. Unofficial."
+readme = "README.md"
+publish = false
+
+[dependencies]
+getrandom = "0.3"
+pbkdf2 = { version = "0.12", features = ["hmac"] }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+ureq = "3"
