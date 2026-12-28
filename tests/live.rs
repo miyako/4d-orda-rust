@@ -13,8 +13,7 @@ impl Drop for Mock {
 impl Mock {
     fn start(flag: Option<&str>) -> Mock {
         let mut child = Command::new("python3").arg("tests/spec/mock4d.py").arg("0").args(flag).stdout(Stdio::piped()).spawn().unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let line = first_line(&mut child);
         Mock(child, line[line.find("http").unwrap()..].trim().into())
     }
     fn control(&self, what: &str) -> serde_json::Value {
@@ -30,6 +29,11 @@ impl Mock {
     fn open(&self) -> Client { Client::connect(&self.1, login("Henry", "123")).unwrap() }
 }
 
+fn first_line(child: &mut Child) -> String {
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    line
+}
 fn login(name: &str, password: &str) -> Options {
     Options::default().credentials(json!({"name": name, "password": password}))
 }
@@ -209,6 +213,28 @@ fn sessions() {
         assert_eq!(Client::connect(&mock.1, login("x", "no")).unwrap().login_result(), "Wrong password");
     });
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The server drops a kept-alive connection without answering: a write must be sent once, and reported.
+#[test]
+fn lost_writes() {
+    let mut child = Command::new("python3").arg("tests/spec/drop.py").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let url = format!("http://127.0.0.1:{}", first_line(&mut child).trim());
+    let mut server = Mock(child, url);
+    let writes: [fn(Client) -> Result<()>; 3] = [
+        |db| db.call(On::Datastore, "write", json!([1])).map(drop),
+        |db| db.logout(),
+        |db| db.upload(Cursor::new(b"data"), false).map(drop),
+    ];
+    for write in writes {
+        let db = Client::connect(&server.1, Options::default()).unwrap();
+        db.catalog().unwrap(); // leaves a connection open
+        assert_eq!(kind(write(db)), Kind::Network);
+    }
+    server.0.kill().unwrap();
+    let mut log = String::new();
+    server.0.stderr.take().unwrap().read_to_string(&mut log).unwrap();
+    assert_eq!(log.matches("POST ").count(), writes.len());
 }
 
 #[test]
